@@ -1,44 +1,93 @@
-// eval.js starter. Fill in the four TODOs, then run: node eval.js
-// You should not need any libraries. Plain Node.js is enough.
-const fs = require('fs');
+﻿const fs = require("fs");
+const path = require("path");
 
-// --- 1. Load the inputs (already done for you) -----------------------------
-// test-set.csv has a header row, then: query,correct_post_ids
-// correct_post_ids may be a semicolon list, e.g. "1024;1025".
-function loadTestSet(path) {
-  const lines = fs.readFileSync(path, 'utf8').trim().split('\n').slice(1);
-  return lines.map(line => {
-    const [query, ids] = line.split(',');
-    return { query, correctIds: ids.split(';').map(Number) };
+const testSet = fs.readFileSync(
+  path.join(__dirname, "test-set.csv"), "utf8"
+);
+
+const searchResults = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "search-results.json"), "utf8")
+);
+
+function parseCSV(content) {
+  const lines = content.trim().split(/\r?\n/);
+  const headers = lines[0].split(",");
+  const queryIndex = headers.indexOf("query");
+  const idsIndex = headers.indexOf("correct_post_ids");
+
+  return lines.slice(1).map(line => {
+    const values = line.split(",");
+    return {
+      query: values[queryIndex].trim(),
+      correct_post_ids: values[idsIndex].split(";").map(id => id.trim())
+    };
   });
 }
-const testSet = loadTestSet('test-set.csv');
 
-// search-results.json maps each query to the top-10 ranked post_id lists that
-// each system returned: { "<query>": { keyword: [...], semantic: [...] } }
-const results = JSON.parse(fs.readFileSync('search-results.json', 'utf8'));
+function reciprocalRank(results, correctIds) {
+  for (let i = 0; i < results.length; i++) {
+    const id = String(
+      typeof results[i] === "object"
+        ? results[i].post_id
+        : results[i]
+    );
 
-// --- 2. TODO: Reciprocal Rank ----------------------------------------------
-// Return 1 / (rank of the FIRST correct id in rankedIds). Return 0 if none of
-// the correct ids appear in rankedIds. Rank is 1-based (first result = rank 1).
-function reciprocalRank(rankedIds, correctIds) {
-  // TODO: implement
+    if (correctIds.includes(id)) {
+      return 1 / (i + 1);
+    }
+  }
+  return 0;
 }
 
-// Helper: the 1-based rank of the first correct id, or null if it is a miss.
-function rankOf(rankedIds, correctIds) {
-  // TODO: implement (used only to print the comparison table)
+function getRank(results, correctIds) {
+  for (let i = 0; i < results.length; i++) {
+    const id = String(
+      typeof results[i] === "object"
+        ? results[i].post_id
+        : results[i]
+    );
+
+    if (correctIds.includes(id)) return i + 1;
+  }
+  return "miss";
 }
 
-// --- 3. TODO: run the evaluation loop --------------------------------------
-// For every query: look up its keyword and semantic ranked lists, compute the
-// reciprocal rank of each, accumulate the RRs, and count a "hit" whenever the
-// correct answer was found in the top 10 (RR > 0).
-// Then compute:
-//   keywordMRR, semanticMRR         = average RR across all queries
-//   keywordRecall, semanticRecall   = hits / number of queries
+const queries = parseCSV(testSet);
+const keywordRR = [];
+const semanticRR = [];
+let keywordHits = 0;
+let semanticHits = 0;
 
-// --- 4. TODO: print a markdown comparison table ----------------------------
-// Print one row per query: | query | keyword rank | semantic rank |  (use "miss"
-// when the answer was not in the top 10), then a final **Summary** row with
-// MRR and Recall@10 for each system, each rounded to 2 decimals.
+console.log("| Query | Keyword rank | Semantic rank |");
+console.log("|---|---:|---:|");
+
+for (const item of queries) {
+  const results = searchResults[item.query];
+
+  if (!results) {
+    throw new Error("Missing search results for: " + item.query);
+  }
+
+  const keyword = results.keyword || [];
+  const semantic = results.semantic || [];
+
+  const kRR = reciprocalRank(keyword, item.correct_post_ids);
+  const sRR = reciprocalRank(semantic, item.correct_post_ids);
+
+  keywordRR.push(kRR);
+  semanticRR.push(sRR);
+
+  if (kRR > 0) keywordHits++;
+  if (sRR > 0) semanticHits++;
+
+  console.log(
+    `| ${item.query} | ${getRank(keyword, item.correct_post_ids)} | ${getRank(semantic, item.correct_post_ids)} |`
+  );
+}
+
+const average = values =>
+  values.reduce((sum, value) => sum + value, 0) / values.length;
+
+console.log(
+  `| **Summary** | **MRR ${average(keywordRR).toFixed(2)} · Recall@10 ${(keywordHits / queries.length).toFixed(2)}** | **MRR ${average(semanticRR).toFixed(2)} · Recall@10 ${(semanticHits / queries.length).toFixed(2)}** |`
+);
